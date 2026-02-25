@@ -1,0 +1,117 @@
+import pandas as pd
+import os
+from datetime import datetime
+
+# -----------------------------
+# CONFIGURACIÓN
+# -----------------------------
+print("\n=== PROCESADOR DE BASES SIN EXCEL ===\n")
+
+ruta_sn = input("📄 Ruta del archivo ServiceNow: ").strip('"')
+ruta_ec = input("📄 Ruta del archivo Estructura Comercial: ").strip('"')
+
+# Carpeta destino
+carpeta_destino = os.path.join(os.getcwd(), "3. Bases de datos")
+os.makedirs(carpeta_destino, exist_ok=True)
+
+nombre_salida = f"Base de datos mes {datetime.now().strftime('%m')}.xlsx"
+ruta_salida = os.path.join(carpeta_destino, nombre_salida)
+
+print("\nProcesando... por favor espera.\n")
+
+# -----------------------------
+# PROCESAR SERVICENOW
+# -----------------------------
+df_sn = pd.read_excel(ruta_sn, sheet_name="FirmaDigital")
+
+# Dejar solo columnas necesarias
+df_sn = df_sn[[
+    "SOLICI_LG_FIRMADIGITAL",
+    "COD_DISTRIBUIDOR",
+    "SOLICI_FC_FCREACION"
+]]
+
+# Reemplazo digital/tradicional
+df_sn["SOLICI_LG_FIRMADIGITAL"] = df_sn["SOLICI_LG_FIRMADIGITAL"].replace({
+    0: "TRADICIONAL",
+    1: "DIGITAL"
+})
+
+# Renombrar
+df_sn = df_sn.rename(columns={
+    "COD_DISTRIBUIDOR": "DOI"
+})
+
+# Asegurar fecha
+df_sn["SOLICI_FC_FCREACION"] = pd.to_datetime(df_sn["SOLICI_FC_FCREACION"], errors="coerce")
+
+# Crear MES y MesNombre
+df_sn["MES"] = df_sn["SOLICI_FC_FCREACION"].dt.month
+df_sn["MesNombre"] = df_sn["SOLICI_FC_FCREACION"].dt.month_name(locale='es_ES')
+
+# Quitar columna fecha original
+df_sn = df_sn.drop(columns=["SOLICI_FC_FCREACION"])
+
+
+# -----------------------------
+# PROCESAR ESTRUCTURA COMERCIAL
+# -----------------------------
+df_ec = pd.read_excel(ruta_ec, sheet_name="EstructuraComercial")
+
+# Seleccionar columnas
+df_ec = df_ec[[
+    "NUM_DOI",
+    "DRC",
+    "DAC",
+    "JEFE_GESTION_COMERCIAL",
+    "NOMBRE_RAZON_SOCIAL",
+    "APELLIDO1",
+    "APELLIDO2",
+    "TIPO_DISTRIBUIDOR",
+    "FECHA_BAJA"
+]]
+
+# Limpiar DRC y DAC (quitar números antes de "-")
+df_ec["DRC"] = df_ec["DRC"].astype(str).apply(lambda x: x.split("-", 1)[-1] if "-" in x else x)
+df_ec["DAC"] = df_ec["DAC"].astype(str).apply(lambda x: x.split("-", 1)[-1] if "-" in x else x)
+
+# Combinar nombre
+df_ec["NOMBRE"] = (
+    df_ec["NOMBRE_RAZON_SOCIAL"].astype(str) + " " +
+    df_ec["APELLIDO1"].astype(str) + " " +
+    df_ec["APELLIDO2"].astype(str)
+)
+
+df_ec = df_ec.drop(columns=["NOMBRE_RAZON_SOCIAL", "APELLIDO1", "APELLIDO2"])
+
+# Renombrar TIPO_DISTRIBUIDOR
+df_ec = df_ec.rename(columns={"TIPO_DISTRIBUIDOR": "DENOMINACIÓN"})
+
+# Reemplazos canales propios
+df_ec["DENOMINACIÓN"] = df_ec["DENOMINACIÓN"].replace({
+    "OL – OFICINA DE ATENCIÓN COMERCIAL": "OFICINA DE ATENCIÓN COMERCIAL",
+    "AC – ASESOR COMERCIAL": "AGENTE RED PROPIA",
+    "GC – GESTOR COMERCIAL": "GESTOR COMERCIAL"
+})
+
+# Filtrar canales propios
+canales = [
+    "OFICINA DE ATENCIÓN COMERCIAL",
+    "AGENTE RED PROPIA",
+    "GESTOR COMERCIAL"
+]
+df_ec = df_ec[df_ec["DENOMINACIÓN"].isin(canales)]
+
+# FECHA_BAJA = null
+df_ec = df_ec[df_ec["FECHA_BAJA"].isna()]
+
+
+# -----------------------------
+# GUARDAR RESULTADO
+# -----------------------------
+with pd.ExcelWriter(ruta_salida, engine="openpyxl") as writer:
+    df_sn.to_excel(writer, sheet_name="ServiceNow_Limpio", index=False)
+    df_ec.to_excel(writer, sheet_name="EstructuraComercial_Limpia", index=False)
+
+print("✅ Archivo generado:")
+print(ruta_salida)
